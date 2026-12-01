@@ -1,0 +1,11 @@
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /homebridge-dyson-autopilot
+    schedule: { interval: monthly }
+  - package-ecosystem: npm
+    directory: /tests
+    schedule: { interval: monthly }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: monthly }

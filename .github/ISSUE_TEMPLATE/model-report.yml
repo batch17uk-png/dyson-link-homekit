@@ -1,0 +1,37 @@
+name: Does it work on my fan?
+description: Tell us how it went on your Dyson Link model, good or bad.
+title: "[Model report] "
+labels: [compatibility]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for trying it. Please **remove your Wi-Fi password and the sticker password** from anything you paste. The script never prints them, but check anyway.
+  - type: dropdown
+    id: model
+    attributes:
+      label: Fan model
+      options: [HP02 Pure Hot+Cool Link, TP02 Pure Cool Link tower, DP01 Pure Cool Link desk, HP03 Pure Hot+Cool, Other]
+    validations:
+      required: true
+  - type: input
+    id: type
+    attributes:
+      label: Product type from the sticker name
+      description: The last part of DYSON-XXX-XX-XXXXXXXX-<type>, for example 455, 475 or 469. Not the password.
+  - type: dropdown
+    id: step
+    attributes:
+      label: How far did you get?
+      options: [Everything works, Joined Wi-Fi but Homebridge has problems, join-wifi failed, Didn't get as far as join-wifi]
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+  - type: textarea
+    id: fansays
+    attributes:
+      label: The "fan says" lines from join-wifi (if it failed)
+      render: text

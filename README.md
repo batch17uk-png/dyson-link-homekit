@@ -1,5 +1,7 @@
 # Dyson Link → Siri & Apple Home, no Dyson app
 
+[![tests](https://github.com/batch17uk-png/dyson-link-homekit/actions/workflows/test.yml/badge.svg)](https://github.com/batch17uk-png/dyson-link-homekit/actions/workflows/test.yml)
+
 <p align="center"><img src="docs/demo.gif" width="300" alt="iPhone Home app controlling a Dyson Pure Hot+Cool Link fan; Siri answers that the office air quality is good"></p>
 
 **In short:** an open-source project that puts an older Dyson Pure Hot+Cool Link (HP02) on Wi-Fi without the Dyson app,
@@ -12,8 +14,8 @@ Put an old Dyson **Pure Hot+Cool Link (HP02)** on your Wi-Fi without the Dyson a
 from Siri and the iPhone Home app. Everything stays on your home network.
 
 On top of that, an add-on gives every fan setting its own Home tile and adds a small autopilot:
-**Smart Clean** (dirty air wakes the fan, it cleans, then puts everything back), **Clean Now**, **Heater Guard**
-and sleep timers.
+**Smart Clean** (dirty air wakes the fan, it cleans, then puts everything back), **Clean Now**, **Heater Guard**,
+**Eco Mode**, **Shutdown** and sleep timers.
 
 ```
 iPhone (Home app / Siri) ──HomeKit──▶ always-on Mac: Homebridge
@@ -77,13 +79,15 @@ Then on the iPhone: Home app → **+** → **Add Accessory** → scan the QR cod
 | **Clean Now** | A 30-minute deep clean, then the fan goes back exactly as it was. Reads "Purifying" whenever the autopilot cleans | "Turn on Clean Now" |
 | **Smart Clean** | Air level ≥ 5 (Link scale 0–9) twice in a row wakes the fan at speed 7. Between 22:00 and 07:00 it uses night mode at speed 4 instead. It stops at ≤ 3 or after 30 min and restores the previous state, unless you changed the fan meanwhile. It stays out of Auto mode | "Turn off Smart Clean" |
 | **Heater Guard** | Heating can't run more than 2 h in one go; then the heater (not the fan) turns off | "Turn off Heater Guard" |
+| **Eco Mode** | Quiet night mode (max speed 4), Auto instead of a fixed speed, heater capped at 20 °C; off puts it all back | "Turn on Eco Mode in the office" |
+| **Shutdown** | Fan, heater, swing, timer and sensors off, Smart Clean paused so nothing wakes it; off (or switching the fan on by hand) brings Smart Clean and sensors back. Standby power for Wi-Fi stays; only a smart plug cuts that | "Turn on Shutdown in the office" |
 
 The first four tiles come from `homebridge-dyson-pure-cool`. The rest come from `homebridge-dyson-autopilot`, which
 runs inside Homebridge, so its automations work without an Apple home hub. Tune it under the `DysonAutopilot`
 platform in `~/.homebridge/config.json`, key `brain`:
 
 ```json
-{"boostThreshold":5,"boostClearLevel":3,"boostMaxMinutes":30,"boostSpeed":7,"quietStart":"22:00","quietEnd":"07:00","heaterGuardHours":2}
+{"boostThreshold":5,"boostClearLevel":3,"boostMaxMinutes":30,"boostSpeed":7,"quietStart":"22:00","quietEnd":"07:00","heaterGuardHours":2,"ecoMaxHeatC":20}
 ```
 
 `docs/tile-guide.html` is a phone-friendly picture guide to the tiles.
@@ -116,12 +120,16 @@ Every command reads the fan's state back. It only prints `OK — fan confirmed �
 ## Tests
 
 ```bash
-cd homebridge-dyson-autopilot && npm install && npm test   # 22 checks; 6 talk MQTT to a simulated fan
+cd homebridge-dyson-autopilot && npm install && npm test   # 32 checks; 7 talk MQTT to a simulated fan
 cd tests && npm install && python3 run_tests.py            # end-to-end against the simulated fan
 ```
 
 `tests/fakefan.js` is a simulated HP02 built on the aedes MQTT broker. `run_tests.py` uses loopback aliases
 such as `127.0.0.2`, which Linux has out of the box. macOS needs `sudo ifconfig lo0 alias 127.0.0.2 up` first.
+
+## Tried it on another Dyson?
+
+Open a [model report](https://github.com/batch17uk-png/dyson-link-homekit/issues/new?template=model-report.yml), whether it worked or not. That's how support for other Link fans gets confirmed.
 
 ## Credits
 

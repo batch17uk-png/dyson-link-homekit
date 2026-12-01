@@ -70,8 +70,14 @@ class DysonAutopilotPlatform {
     this.fan = new Fan({ ...fanCfg, port: this.config.port || 1883 }, this.log);
     this.fan.on('online', () => this.log.info(`Connected to the fan at ${fanCfg.ip}.`));
     this.fan.on('offline', () => this.log.warn('Lost the fan; retrying every 10 s.'));
+    // The fan broadcasts every state change and every sensor reading to all connected clients, and the
+    // Dyson plugin already asks for sensor data every minute. So the Autopilot mostly just listens: it
+    // thinks when a new reading arrives and only asks the fan itself if nothing has come in for 75 s.
+    this.envSeq = 0;
+    this.envSeqUsed = 0;
+    this.lastEnvAt = Date.now();
     this.fan.on('state', () => this.refreshTiles());
-    this.fan.on('env', () => this.refreshTiles());
+    this.fan.on('env', () => { this.envSeq += 1; this.lastEnvAt = Date.now(); this.refreshTiles(); this.think(); });
 
     const wanted = new Set();
     for (const s of SETTINGS) {
@@ -103,6 +109,13 @@ class DysonAutopilotPlatform {
       this.log.info(`Heater Guard ${v ? 'on' : 'off'}.`);
       this.save();
     });
+    // Eco Mode and Shutdown: if the fan doesn't confirm, the tile shows an error instead of pretending.
+    this.switchTile(wanted, 'eco', 'Eco Mode', () => Boolean(this.brain.mem.eco), async (v) => {
+      await this.runStrict(this.brain.setEco(v, this.fan.state));
+    });
+    this.switchTile(wanted, 'shutdown', 'Shutdown', () => Boolean(this.brain.mem.shutdown), async (v) => {
+      await this.runStrict(this.brain.setShutdown(v, this.fan.state));
+    });
     // "Clean Now" is an air purifier tile (purifier icon, reads "Purifying" while any clean runs, so you can
     // see the brain at work). Tap it for a 30-minute deep clean; tap again to stop early.
     const { Service, Characteristic: C } = this.hap;
@@ -131,9 +144,12 @@ class DysonAutopilotPlatform {
     if (stale.length) this.api.unregisterPlatformAccessories(PLUGIN, PLATFORM, stale);
 
     const every = (this.config.checkSeconds || 30) * 1000;
-    this.tick = setInterval(() => this.think(), every);
+    this.tick = setInterval(() => {
+      if (this.fan.connected && Date.now() - this.lastEnvAt > (this.config.envStaleSeconds || 75) * 1000) this.fan.refresh(); // nobody else asked
+      this.think(); // time-based rules (heater clock, clean time limits) still run between readings
+    }, every);
     setTimeout(() => this.think(), 5000);
-    this.log.info(`Dyson Autopilot ${version}: ${wanted.size} tiles. Smart Clean ${this.brain.mem.boostEnabled ? 'armed' : 'off'}, Heater Guard ${this.brain.mem.guardEnabled ? `on (${this.brain.opts.heaterGuardHours} h)` : 'off'}.`);
+    this.log.info(`Dyson Autopilot ${version}: ${wanted.size} tiles. Smart Clean ${this.brain.mem.boostEnabled ? 'armed' : 'off'}${this.brain.mem.eco ? ', Eco Mode on' : ''}${this.brain.mem.shutdown ? ', SHUT DOWN' : ''}, Heater Guard ${this.brain.mem.guardEnabled ? `on (${this.brain.opts.heaterGuardHours} h)` : 'off'}.`);
   }
 
   tile(wanted, key, name, ServiceType) {
@@ -200,11 +216,26 @@ class DysonAutopilotPlatform {
     if (actions.length) { this.save(); this.refreshTiles(); }
   }
 
+  async runStrict(actions) {
+    for (const a of actions) {
+      if (a.data) await this.send(a.data, a.reason); // throws -> the tile shows "No Response" style error
+      else this.log.info(a.reason);
+    }
+    this.save();
+    this.refreshTiles();
+  }
+
   async think() {
-    if (!this.fan || !this.fan.connected) return;
-    this.fan.refresh();
-    await new Promise((r) => setTimeout(r, 2000));
-    await this.run(this.brain.step({ state: this.fan.state, env: this.fan.env, now: Date.now() }));
+    if (!this.fan || !this.fan.connected || this.thinking) return;
+    this.thinking = true;
+    try {
+      // Each sensor reading counts once: Smart Clean needs two separate readings, not one read twice.
+      const fresh = this.envSeq !== this.envSeqUsed;
+      this.envSeqUsed = this.envSeq;
+      await this.run(this.brain.step({ state: this.fan.state, env: fresh ? this.fan.env : null, now: Date.now() }));
+    } finally {
+      this.thinking = false;
+    }
   }
 }
 
@@ -214,4 +245,4 @@ module.exports = (api) => {
 module.exports.SETTINGS = SETTINGS;
 module.exports.TIMERS = TIMERS;
 module.exports.powerOn = powerOn;
-module.exports.TILE_NAMES = [...SETTINGS, ...TIMERS].map((t) => t.name).concat(['Clean Now', 'Smart Clean', 'Heater Guard']);
+module.exports.TILE_NAMES = [...SETTINGS, ...TIMERS].map((t) => t.name).concat(['Clean Now', 'Smart Clean', 'Heater Guard', 'Eco Mode', 'Shutdown']);

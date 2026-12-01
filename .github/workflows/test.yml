@@ -1,0 +1,45 @@
+name: tests
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+jobs:
+  autopilot:
+    name: Autopilot + simulated fan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: dyson.py and the setup script parse
+        run: |
+          python3 -m py_compile dyson.py
+          bash -n setup-macmini.sh
+      - name: Simulated HP02 (aedes MQTT broker)
+        working-directory: tests
+        run: npm ci
+      - name: Autopilot tests (brain rules + MQTT against the simulated fan)
+        working-directory: homebridge-dyson-autopilot
+        run: |
+          npm ci
+          npm test
+  end-to-end:
+    name: dyson.py end-to-end (Linux loopback)
+    runs-on: ubuntu-latest
+    continue-on-error: true   # older suite; reported separately while it is brought up to date
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install
+        run: |
+          (cd tests && npm ci)
+          pip install pexpect paho-mqtt libdyson-neon==1.6.0
+      - name: run_tests.py
+        working-directory: tests
+        run: python3 run_tests.py

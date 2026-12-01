@@ -8,6 +8,11 @@
 //   changed it in the meantime. In quiet hours it uses night mode (quiet, capped at speed 4). Skipped while
 //   the fan is in Auto mode, because Dyson's own Auto mode already reacts to dirty air.
 // Heater Guard: heating can't run longer than N hours in one go; then the heater (not the fan) turns off.
+// Eco Mode: night mode (quiet, max speed 4), a manual fan goes to Auto, and the heater target is capped
+//   (20 °C by default) for as long as Eco is on. Switching Eco off puts back what it changed.
+// Shutdown: fan, heater, swing, sleep timer and continuous monitoring all off, and Smart Clean paused, so
+//   nothing wakes the fan. Switching it off restores Smart Clean and monitoring; switching the fan on by
+//   hand releases it. (The fan still draws standby power for Wi-Fi; only a smart plug cuts it to zero.)
 
 const DEFAULTS = {
   boostThreshold: 5, // Link air level 0-9; the Dyson plugin calls 5-7 "fair", 8-9 "inferior"
@@ -17,10 +22,12 @@ const DEFAULTS = {
   quietStart: '22:00',
   quietEnd: '07:00',
   heaterGuardHours: 2,
+  ecoMaxHeatC: 20,
 };
 
 function freshMemory() {
-  return { boostEnabled: true, guardEnabled: true, boost: null, heatSince: null, highCount: 0, lowCount: 0 };
+  return { boostEnabled: true, guardEnabled: true, boost: null, heatSince: null, highCount: 0, lowCount: 0,
+    eco: null, shutdown: null };
 }
 
 function level(v) {
@@ -49,6 +56,11 @@ function inQuietHours(now, opts) {
   return a <= b ? t >= a && t < b : t >= a || t < b;
 }
 
+// Dyson heat targets are kelvin x 10 as four digits: 20 °C -> "2930".
+function heatTarget(c) {
+  return String(Math.round((c + 273) * 10)).padStart(4, '0');
+}
+
 function matches(state, data) {
   return Object.entries(data).every(([k, v]) => state[k] === v);
 }
@@ -63,6 +75,54 @@ class Brain {
     return Boolean(this.mem.boost);
   }
 
+  _quiet(now) {
+    return inQuietHours(now, this.opts) || Boolean(this.mem.eco);
+  }
+
+  // "Eco Mode" tile.
+  setEco(on, state) {
+    const cap = heatTarget(this.opts.ecoMaxHeatC);
+    if (on) {
+      if (this.mem.eco || !state || !state.fmod) return [];
+      const data = { nmod: 'ON' };
+      if (state.fmod === 'FAN') data.fmod = 'AUTO';
+      if (Number.parseInt(state.hmax, 10) > Number.parseInt(cap, 10)) data.hmax = cap;
+      const restore = {};
+      for (const k of Object.keys(data)) restore[k] = state[k];
+      this.mem.eco = { applied: data, restore };
+      return [{ data, reason: `Eco Mode on: quiet running (night mode, max speed 4)${data.fmod ? ', fan on Auto' : ''}, heater capped at ${this.opts.ecoMaxHeatC} °C` }];
+    }
+    const e = this.mem.eco;
+    this.mem.eco = null;
+    if (!e) return [];
+    const back = {};
+    for (const [k, v] of Object.entries(e.restore)) {
+      if (v !== undefined && state && state[k] === e.applied[k]) back[k] = v; // only what Eco set and nobody changed since
+    }
+    if (!Object.keys(back).length) return [{ data: null, reason: 'Eco Mode off' }];
+    return [{ data: back, reason: 'Eco Mode off: settings put back as they were' }];
+  }
+
+  // "Shutdown" tile.
+  setShutdown(on, state) {
+    if (on) {
+      if (this.mem.shutdown) return [];
+      this.mem.boost = null; // a running clean just stops; nothing to restore when everything goes off
+      this.mem.highCount = 0;
+      this.mem.shutdown = { restore: { boostEnabled: this.mem.boostEnabled, rhtm: state && state.rhtm } };
+      this.mem.boostEnabled = false;
+      return [{ data: { fmod: 'OFF', hmod: 'OFF', oson: 'OFF', sltm: 'OFF', rhtm: 'OFF' },
+        reason: 'Shutdown: fan, heater, swing, timer and sensors off; Smart Clean paused' }];
+    }
+    const sd = this.mem.shutdown;
+    this.mem.shutdown = null;
+    if (!sd) return [];
+    this.mem.boostEnabled = sd.restore.boostEnabled !== false;
+    const rhtm = sd.restore.rhtm;
+    const data = rhtm && rhtm !== 'OFF' ? { rhtm } : null;
+    return [{ data, reason: 'Shutdown off: Smart Clean and Live Sensors back as they were (fan stays off)' }];
+  }
+
   // Called when the Smart Clean tile is switched. Turning it off mid-boost puts the fan back.
   setBoostEnabled(on, state) {
     this.mem.boostEnabled = Boolean(on);
@@ -73,7 +133,7 @@ class Brain {
   // "Dyson Clean Now" tile: a boost on demand (any mode, any air), for boostMaxMinutes, then put back.
   startManualBoost(state, now) {
     if (this.mem.boost || !state || !state.fmod) return [];
-    const quiet = inQuietHours(now, this.opts);
+    const quiet = this._quiet(now);
     const applied = quiet
       ? { fmod: 'FAN', fnsp: '0004', nmod: 'ON' }
       : { fmod: 'FAN', fnsp: String(this.opts.boostSpeed).padStart(4, '0') };
@@ -98,6 +158,17 @@ class Brain {
   step({ state, env, now }) {
     const actions = [];
     if (!state || !state.fmod) return actions; // nothing trustworthy to act on
+    if (this.mem.shutdown) {
+      if (state.fmod === 'OFF') return actions; // stay asleep: no heater clock, no cleaning
+      const [rel] = this.setShutdown(false, state); // someone switched the fan on: their choice wins
+      return [{ ...rel, reason: 'Shutdown released: fan switched on by hand; Smart Clean and Live Sensors back' }];
+    }
+    if (this.mem.eco && state.hmod === 'HEAT') {
+      const cap = heatTarget(this.opts.ecoMaxHeatC);
+      if (Number.parseInt(state.hmax, 10) > Number.parseInt(cap, 10)) {
+        actions.push({ data: { hmax: cap }, reason: `Eco Mode: heater target capped at ${this.opts.ecoMaxHeatC} °C` });
+      }
+    }
     actions.push(...this._heaterGuard(state, now));
     actions.push(...this._cleanAir(state, env, now));
     return actions;
@@ -146,7 +217,7 @@ class Brain {
 
     if (!this.mem.boostEnabled || this.mem.highCount < 2) return [];
     if (state.fmod === 'AUTO') return []; // Dyson's Auto mode already speeds up for dirty air
-    const quiet = inQuietHours(now, this.opts);
+    const quiet = this._quiet(now);
     const speed = quiet ? 4 : this.opts.boostSpeed;
     if (state.fmod === 'FAN' && Number.parseInt(state.fnsp, 10) >= speed) return []; // already going hard enough
     const applied = quiet
@@ -172,4 +243,4 @@ class Brain {
   }
 }
 
-module.exports = { Brain, DEFAULTS, freshMemory, airLevel, inQuietHours };
+module.exports = { Brain, DEFAULTS, freshMemory, airLevel, inQuietHours, heatTarget };

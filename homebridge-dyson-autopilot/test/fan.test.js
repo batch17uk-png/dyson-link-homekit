@@ -98,3 +98,28 @@ test('a value the fan never confirms is reported, not assumed', async () => {
     await assert.rejects(fan.set({ fnsp: '0099' }, 1500), /did not confirm/);
   });
 });
+
+test('Shutdown and Eco Mode commands are accepted and confirmed by the fan', async () => {
+  const { Brain } = require('../lib/brain');
+  await withFan(async (fan) => {
+    const b = new Brain();
+    await fan.set({ fmod: 'FAN', fnsp: '0006', hmod: 'HEAT', hmax: '2980', oson: 'ON', rhtm: 'ON' });
+    const [eco] = b.setEco(true, fan.state);
+    await fan.set(eco.data);
+    assert.equal(fan.state.nmod, 'ON');
+    assert.equal(fan.state.fmod, 'AUTO');
+    assert.equal(fan.state.hmax, '2930');
+    const [ecoOff] = b.setEco(false, fan.state);
+    await fan.set(ecoOff.data);
+    assert.equal(fan.state.hmax, '2980');
+    assert.equal(fan.state.fmod, 'FAN');
+    const [sd] = b.setShutdown(true, fan.state);
+    await fan.set(sd.data);
+    for (const [k, v] of Object.entries({ fmod: 'OFF', hmod: 'OFF', oson: 'OFF', rhtm: 'OFF' })) assert.equal(fan.state[k], v, k);
+    assert.equal(fan.timerMinutes, 0);
+    const [back] = b.setShutdown(false, fan.state);
+    await fan.set(back.data);
+    assert.equal(fan.state.rhtm, 'ON');
+    assert.equal(fan.state.fmod, 'OFF');
+  });
+});

@@ -887,8 +887,10 @@ def cmd_health(args):
             status, detail = "OK", f"fan answered at {cfg.get('ip')} (power {state.get('fmod')})"
         else:
             ip = find_fan(cfg, verbose=False)
-            if ip:
-                old = cfg.get("ip")
+            old = cfg.get("ip")
+            if ip and ip == old:  # same address, just slow to answer the first time: not a move, nothing to repair
+                status, detail = "OK", f"fan answered at {ip} on the second try"
+            elif ip:
                 cfg["ip"] = ip
                 save_config(cfg)
                 status = "MOVED"

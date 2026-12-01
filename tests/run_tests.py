@@ -200,10 +200,16 @@ try:
     rc, out = run("homebridge", "--write", hbcfg)
     merged = json.load(open(hbcfg))
     plats = [p["platform"] for p in merged["platforms"]]
-    dev = merged["platforms"][-1]["devices"][0]
+    dyson = [p for p in merged["platforms"] if p["platform"] == "DysonPureCoolPlatform"]
+    dev = dyson[0]["devices"][0]
     blob = json.loads(base64.b64decode(dev["credentials"]))
-    check("homebridge --write keeps other platforms, replaces old Dyson block",
-          plats == ["config", "DysonPureCoolPlatform"] and any(f.startswith("config.json.bak-") for f in os.listdir(hbdir)), out)
+    check("homebridge --write keeps other platforms, replaces old Dyson block, adds the Autopilot",
+          plats == ["config", "DysonPureCoolPlatform", "DysonAutopilot"] and len(dyson) == 1
+          and any(f.startswith("config.json.bak-") for f in os.listdir(hbdir)), out)
+    auto = [p for p in merged["platforms"] if p["platform"] == "DysonAutopilot"][0]
+    check("Autopilot platform points at the fan config, and the Dyson plugin's grouped switches are off",
+          auto["fanConfig"].endswith("config.json") and not any(dev.get(k) for k in
+          ("isOscillationEnabled", "isJetFocusEnabled", "isNightModeEnabled", "isAutoModeEnabled", "isContinuousMonitoringEnabled")))
     check("credentials blob decodes to serial/455/hash", blob == {"Name": "Dyson", "Serial": SERIAL, "ProductType": "455", "Version": "local", "password": HASH})
     shutil.copy(hbcfg, os.path.join(HERE, "hb_config_generated.json"))
 finally:

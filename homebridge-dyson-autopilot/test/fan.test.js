@@ -20,15 +20,23 @@ async function withFan(fn) {
   const envFile = path.join(dir, 'env.json');
   fs.writeFileSync(envFile, '{}');
   const proc = spawn('node', [FAKE, 'lan', '127.0.0.1', String(PORT), SERIAL, CRED, log], {
-    cwd: path.dirname(FAKE), env: { ...process.env, FAKEFAN_ENV: envFile }, stdio: 'ignore',
+    cwd: path.dirname(FAKE), env: { ...process.env, FAKEFAN_ENV: envFile }, stdio: ['ignore', 'pipe', 'pipe'],
   });
+  let fakeOut = '';
+  proc.stdout.on('data', (d) => { fakeOut += d; });
+  proc.stderr.on('data', (d) => { fakeOut += d; });
   for (let i = 0; i < 50 && !(fs.existsSync(log) && fs.readFileSync(log, 'utf8').includes('listening')); i++) {
     await new Promise((r) => setTimeout(r, 100));
   }
-  const fan = new Fan({ ip: '127.0.0.1', port: PORT, serial: SERIAL, type: '455', credential: CRED }, { debug() {} });
+  const mqttErrors = [];
+  const fan = new Fan({ ip: '127.0.0.1', port: PORT, serial: SERIAL, type: '455', credential: CRED },
+    { debug: (m) => mqttErrors.push(m) });
   try {
     await new Promise((resolve, reject) => {
-      const t = setTimeout(() => reject(new Error('no connect')), 5000);
+      const t = setTimeout(() => {
+        const fanLog = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').slice(-600) : '(no fan log)';
+        reject(new Error(`no connect. fakefan said: ${fakeOut.slice(-800) || '(nothing)'} | fan log: ${fanLog} | mqtt: ${mqttErrors.slice(-3).join('; ')}`));
+      }, 5000);
       fan.once('online', () => { clearTimeout(t); resolve(); });
     });
     await new Promise((r) => setTimeout(r, 500));

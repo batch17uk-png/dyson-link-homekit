@@ -1,5 +1,13 @@
 # Dyson Link → Siri & Apple Home, no Dyson app
 
+<p align="center"><img src="docs/demo.gif" width="300" alt="iPhone Home app controlling a Dyson Pure Hot+Cool Link fan; Siri answers that the office air quality is good"></p>
+
+**In short:** an open-source project that puts an older Dyson Pure Hot+Cool Link (HP02) on Wi-Fi without the Dyson app,
+then lets Siri and Apple Home (HomeKit) control it: fan, heater, swing, night mode, timers, room temperature, humidity
+and air quality. It runs locally on a Mac mini with Homebridge, with no Dyson account and no cloud. It also adds an
+"autopilot" that switches the fan on to clean the air when it gets dirty, then puts it back how it was. The key
+discovery: Dyson's setup only completes after an `AUTHORISE-USER-REQUEST` message that the Dyson app sends.
+
 Put an old Dyson **Pure Hot+Cool Link (HP02)** on your Wi-Fi without the Dyson app or a Dyson account, then control it
 from Siri and the iPhone Home app. Everything stays on your home network.
 

@@ -27,7 +27,6 @@ jobs:
   end-to-end:
     name: dyson.py end-to-end (Linux loopback)
     runs-on: ubuntu-latest
-    continue-on-error: true   # older suite; reported separately while it is brought up to date
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

@@ -1,0 +1,227 @@
+<title>Dyson Tile Guide</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&display=swap">
+<style>
+/* Layout: one readable column of tile cards on a phone, two columns on wider screens; grouped the way the Home app groups them. */
+:root {
+  --bg: #eef2f5;
+  --surface: #ffffff;
+  --fg: #10161c;
+  --muted: #46515c;
+  --line: #d5dde4;
+  --air: #0b67ab;      /* fan + cleaning */
+  --air-soft: #e1eefa;
+  --heat: #9c4300;     /* heater */
+  --heat-soft: #fbeadb;
+  --brain: #0d7062;    /* the Mac mini's autopilot */
+  --brain-soft: #dcf1ec;
+  --set: #5b4a9e;      /* settings switches */
+  --set-soft: #ebe7f8;
+  --say-bg: #f4f6f8;
+  --font: "Atkinson Hyperlegible", "Helvetica Neue", Arial, sans-serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0d1217; --surface: #161e26; --fg: #eef2f6; --muted: #b3bec8; --line: #2a3540;
+    --air: #79bdf2; --air-soft: #15314a; --heat: #f4ad66; --heat-soft: #3d2614;
+    --brain: #63d0bb; --brain-soft: #123a33; --set: #b9a8f5; --set-soft: #2a2347; --say-bg: #1d2731;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0d1217; --surface: #161e26; --fg: #eef2f6; --muted: #b3bec8; --line: #2a3540;
+  --air: #79bdf2; --air-soft: #15314a; --heat: #f4ad66; --heat-soft: #3d2614;
+  --brain: #63d0bb; --brain-soft: #123a33; --set: #b9a8f5; --set-soft: #2a2347; --say-bg: #1d2731;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body {
+  background: var(--bg); color: var(--fg); font-family: var(--font);
+  font-size: 18px; line-height: 1.5;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 24px 48px;
+}
+main { max-width: 980px; margin: 0 auto; display: grid; gap: 36px; }
+h1, h2, h3 { text-wrap: balance; margin: 0; line-height: 1.2; }
+h1 { font-size: 2rem; }
+h2 { font-size: 1.35rem; display: flex; align-items: center; gap: 10px; }
+h3 { font-size: 1.2rem; }
+p { margin: 0; }
+.intro { display: grid; gap: 10px; max-width: 62ch; }
+.intro p { color: var(--muted); }
+.group { display: grid; gap: 14px; }
+.group > p { color: var(--muted); max-width: 62ch; }
+.dot { width: 14px; height: 14px; border-radius: 50%; flex: none; }
+.cards { display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(min(100%, 420px), 1fr)); }
+.card {
+  background: var(--surface); border: 1px solid var(--line); border-radius: 18px;
+  padding: 16px; display: grid; grid-template-columns: 56px 1fr; gap: 6px 14px; align-items: start; min-width: 0;
+}
+.icon { grid-row: span 3; width: 56px; height: 56px; border-radius: 50%; display: grid; place-items: center; }
+.icon svg { width: 30px; height: 30px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.air .icon { background: var(--air-soft); color: var(--air); }
+.heat .icon { background: var(--heat-soft); color: var(--heat); }
+.brain .icon { background: var(--brain-soft); color: var(--brain); }
+.set .icon { background: var(--set-soft); color: var(--set); }
+.card h3 { min-width: 0; }
+.card .what { min-width: 0; }
+.say {
+  min-width: 0; background: var(--say-bg); border-radius: 10px; padding: 8px 12px; font-size: 1rem;
+}
+.say b { font-weight: 700; }
+.chip { font-size: 0.85rem; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 18px; display: grid; gap: 12px; }
+ol, ul { margin: 0; padding-left: 1.3em; display: grid; gap: 8px; }
+.rename { list-style: none; padding: 0; display: grid; gap: 8px; }
+.rename li { display: grid; grid-template-columns: 1fr auto 1fr; gap: 10px; align-items: center; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.rename .from { color: var(--muted); text-decoration: line-through; text-decoration-thickness: 1px; }
+.rename .to { font-weight: 700; }
+.num { font-variant-numeric: tabular-nums; }
+.note { font-size: 1rem; color: var(--muted); }
+a { color: var(--air); }
+:focus-visible { outline: 3px solid var(--air); outline-offset: 3px; }
+@media (max-width: 420px) { h1 { font-size: 1.7rem; } body { font-size: 17px; } }
+</style>
+
+<main>
+  <header class="intro">
+    <h1>Dyson Tile Guide</h1>
+    <p>Every tile in the Office room of your Home app, what it does, and what to say to Siri. Your fan is a Dyson Pure Hot+Cool Link (HP02). The tiles run from the Mac mini, with no Dyson app or account.</p>
+  </header>
+
+  <section class="panel" aria-labelledby="once">
+    <h2 id="once">Do this once on your iPhone</h2>
+    <p>Four tiles still have their old names. Long-press each tile, tap the gear, then tap the name.</p>
+    <ul class="rename">
+      <li><span class="from">Dyson</span><span aria-hidden="true">→</span><span class="to"><span class="sr">rename to </span>Fan</span></li>
+      <li><span class="from">Dyson Temperature</span><span aria-hidden="true">→</span><span class="to"><span class="sr">rename to </span>Heater</span></li>
+      <li><span class="from">Dyson Humidity</span><span aria-hidden="true">→</span><span class="to"><span class="sr">rename to </span>Humidity</span></li>
+      <li><span class="from">Dyson Air Quality</span><span aria-hidden="true">→</span><span class="to"><span class="sr">rename to </span>Air Quality</span></li>
+    </ul>
+  </section>
+
+  <section class="group" aria-labelledby="g-main">
+    <h2 id="g-main"><span class="dot" style="background: var(--air)" aria-hidden="true"></span>The fan itself</h2>
+    <div class="cards">
+      <article class="card air">
+        <div class="icon" aria-hidden="true"><svg viewBox="0 0 32 32"><ellipse cx="16" cy="11" rx="8" ry="7"/><path d="M13 18v8M19 18v8M10 27h12"/></svg></div>
+        <h3>Fan</h3>
+        <p class="what">Turns the fan on or off. Long-press it for speed <span class="num">1–10</span>, swing and Auto. In Auto mode it shows 0%, because the fan picks its own speed.</p>
+        <p class="say">Say: <b>“Turn on the fan”</b> or <b>“Set the fan to 70 percent”</b></p>
+      </article>
+      <article class="card heat">
+        <div class="icon" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M16 4v15"/><circle cx="16" cy="23" r="5"/><path d="M21 8h4M21 12h4M21 16h3"/></svg></div>
+        <h3>Heater</h3>
+        <p class="what">The big number is the room temperature. Tap it to heat to a set temperature, from <span class="num">1</span> to <span class="num">37 °C</span>. Turning the fan on never turns the heater back on by itself.</p>
+        <p class="say">Say: <b>“Set the heater to 22 degrees”</b> or <b>“Turn off the heater”</b></p>
+      </article>
+      <article class="card air">
+        <div class="icon" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M16 5c5 7 8 11 8 15a8 8 0 0 1-16 0c0-4 3-8 8-15z"/></svg></div>
+        <h3>Humidity</h3>
+        <p class="what">How damp the room is, read by the fan. Around 40–60% is comfortable.</p>
+        <p class="say">Say: <b>“What’s the humidity in the office?”</b></p>
+      </article>
+      <article class="card air">
+        <div class="icon" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M5 12h14a4 4 0 1 0-4-4M5 18h20a4 4 0 1 1-4 4M5 24h8"/></svg></div>
+        <h3>Air Quality</h3>
+        <p class="what">Dust and fumes in the room, from Excellent to Inferior. Smart Clean watches this reading.</p>
+        <p class="say">Say: <b>“What’s the air quality in the office?”</b></p>
+      </article>
+    </div>
+  </section>
+
+  <section class="group" aria-labelledby="g-set">
+    <h2 id="g-set"><span class="dot" style="background: var(--set)" aria-hidden="true"></span>Settings</h2>
+    <p>Each one is a simple on/off tile. If Siri confuses one with an iPhone feature, add “in the office”.</p>
+    <div class="cards">
+      <article class="card set">
+        <div class="icon" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M6 20a10 10 0 0 1 20 0"/><path d="M6 20l-2-4M6 20l4-2M26 20l2-4M26 20l-4-2"/><circle cx="16" cy="20" r="2"/></svg></div>
+        <h3>Swing</h3>
+        <p class="what">The fan turns side to side to spread air around the room.</p>
+        <p class="say">Say: <b>“Turn on Swing in the office”</b></p>
+      </article>
+      <article class="card set">
+        <div class="icon" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M24 20A10 10 0 0 1 12 6a10 10 0 1 0 12 14z"/></svg></div>
+        <h3>Night Mode</h3>
+        <p class="what">Quiet running with a dimmed display. Speed is capped at <span class="num">4</span>.</p>
+        <p class="say">Say: <b>“Turn on Night Mode in the office”</b></p>
+      </article>
+      <article class="card set">
+        <div class="icon" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M4 16h18M16 10l6 6-6 6M26 9v14"/></svg></div>
+        <h3>Jet Focus</h3>
+        <p class="what">On: one strong, narrow jet aimed at you. Off: a wide, gentle spread for the whole room.</p>
+        <p class="say">Say: <b>“Turn off Jet Focus in the office”</b></p>
+      </article>
+      <article class="card set">
+        <div class="icon" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M9 25l7-18 7 18M11.5 19h9"/></svg></div>
+        <h3>Auto Mode</h3>
+        <p class="what">The fan reads the air and picks its own speed. It speeds up by itself when the air gets dirty.</p>
+        <p class="say">Say: <b>“Turn on Auto Mode in the office”</b></p>
+      </article>
+      <article class="card set">
+        <div class="icon" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M4 16h5l3-7 4 14 4-10 2 3h6"/></svg></div>
+        <h3>Live Sensors</h3>
+        <p class="what">Keeps temperature, humidity and air readings coming even when the fan is off. <b>Leave it on</b>: switched off, the Home app shows 0° and 0%.</p>
+      </article>
+    </div>
+  </section>
+
+  <section class="group" aria-labelledby="g-time">
+    <h2 id="g-time"><span class="dot" style="background: var(--air)" aria-hidden="true"></span>Timers</h2>
+    <p>These use the fan’s own sleep timer, so they still work if the Mac mini is off. The tile switches itself off when time is up.</p>
+    <div class="cards">
+      <article class="card air">
+        <div class="icon" aria-hidden="true"><svg viewBox="0 0 32 32"><circle cx="16" cy="17" r="10"/><path d="M16 17V11M13 4h6"/></svg></div>
+        <h3>30 Min Timer</h3>
+        <p class="what">Turns the fan on if it’s off, then the fan switches itself off after <span class="num">30</span> minutes. Turn the tile off to cancel.</p>
+        <p class="say">Say: <b>“Turn on 30 Min Timer in the office”</b></p>
+      </article>
+      <article class="card air">
+        <div class="icon" aria-hidden="true"><svg viewBox="0 0 32 32"><circle cx="16" cy="17" r="10"/><path d="M16 17V9M16 17l5 3M13 4h6"/></svg></div>
+        <h3>1 Hour Timer</h3>
+        <p class="what">The same, for an hour. Good for falling asleep.</p>
+        <p class="say">Say: <b>“Turn on 1 Hour Timer in the office”</b></p>
+      </article>
+    </div>
+  </section>
+
+  <section class="group" aria-labelledby="g-brain">
+    <h2 id="g-brain"><span class="dot" style="background: var(--brain)" aria-hidden="true"></span>The fan’s brain</h2>
+    <p>These run on the Mac mini, day and night. You don’t need an Apple TV or HomePod for them.</p>
+    <div class="cards">
+      <article class="card brain">
+        <div class="icon" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M16 4l2.5 6.5L25 13l-6.5 2.5L16 22l-2.5-6.5L7 13l6.5-2.5z"/><path d="M24 21l1 3 3 1-3 1-1 3-1-3-3-1 3-1z"/></svg></div>
+        <h3>Clean Now</h3>
+        <p class="what">Tap for a <span class="num">30</span>-minute deep clean. After it finishes, the fan goes back exactly as it was. The tile also reads “Purifying” whenever the brain is cleaning by itself.</p>
+        <p class="say">Say: <b>“Turn on Clean Now”</b></p>
+      </article>
+      <article class="card brain">
+        <div class="icon" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M5 11h12a3 3 0 1 0-3-3M5 17h18a3 3 0 1 1-3 3"/><path d="M24 5l1.2 2.8L28 9l-2.8 1.2L24 13l-1.2-2.8L20 9l2.8-1.2z"/></svg></div>
+        <h3>Smart Clean</h3>
+        <p class="what">When the air gets dirty (burnt toast, candles, cooking), the fan switches on and cleans by itself. It stops when the air is clean again, or after <span class="num">30</span> minutes. Then it puts everything back the way it was. From <span class="num">10 pm</span> to <span class="num">7 am</span> it cleans quietly. If you change the fan yourself during a clean, the brain stops and leaves your setting alone.</p>
+        <p class="say">Say: <b>“Turn off Smart Clean”</b> to pause it</p>
+      </article>
+      <article class="card heat">
+        <div class="icon" aria-hidden="true"><svg viewBox="0 0 32 32"><path d="M16 4l10 4v7c0 6-4 10-10 13C10 25 6 21 6 15V8z"/><path d="M16 11c2 3 3 4 3 6a3 3 0 0 1-6 0c0-2 1-3 3-6z"/></svg></div>
+        <h3>Heater Guard</h3>
+        <p class="what">The heater can’t run more than <span class="num">2</span> hours in one go. After that the heater switches off and the fan keeps running. That way it’s never left on all night.</p>
+        <p class="say">Say: <b>“Turn off Heater Guard”</b> for a long heating session</p>
+      </article>
+    </div>
+  </section>
+
+  <section class="panel" aria-labelledby="read">
+    <h2 id="read">Make the tiles easier to read</h2>
+    <ul>
+      <li><b>Increase Contrast and Reduce Transparency:</b> iPhone Settings → Accessibility → Display &amp; Text Size. Tiles that are off become solid and much easier to read.</li>
+      <li><b>A darker Home wallpaper:</b> in the Home app, tap ⋯ → Home Settings → Wallpaper. White text on a bright photo is hard to read.</li>
+      <li><b>Different icons:</b> many of the settings tiles share the same switch icon. In a tile’s settings, tap its icon and pick another if your iPhone offers one, for example a moon for Night Mode.</li>
+      <li><b>Bigger text:</b> Settings → Display &amp; Brightness → Text Size. The Home app follows it.</li>
+    </ul>
+  </section>
+
+  <p class="note">Brain settings, for the curious: Smart Clean starts when the fan’s air level (on its own <span class="num">0–9</span> scale) reads <span class="num">5</span> or more twice in a row, about a minute apart. It stops at <span class="num">3</span> or below. Auto Mode already does this job, so Smart Clean doesn’t step in while Auto Mode is on. A health check runs every <span class="num">30</span> minutes and sends a notification if the fan stops answering.</p>
+</main>

@@ -1,0 +1,100 @@
+'use strict';
+// Talks MQTT to the simulated HP02 (../../tests/fakefan.js, aedes) on 127.0.0.1:18831.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { spawn } = require('child_process');
+const { Fan } = require('../lib/fan');
+const { SETTINGS, TIMERS, powerOn } = require('../index');
+
+const FAKE = path.join(__dirname, '..', '..', 'tests', 'fakefan.js');
+const SERIAL = 'AB1-UK-CDE1234F';
+const CRED = 'hashed-sticker-password';
+const PORT = 18831;
+
+async function withFan(fn) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'autopilot-'));
+  const log = path.join(dir, 'fan.log');
+  const envFile = path.join(dir, 'env.json');
+  fs.writeFileSync(envFile, '{}');
+  const proc = spawn('node', [FAKE, 'lan', '127.0.0.1', String(PORT), SERIAL, CRED, log], {
+    cwd: path.dirname(FAKE), env: { ...process.env, FAKEFAN_ENV: envFile }, stdio: 'ignore',
+  });
+  for (let i = 0; i < 50 && !(fs.existsSync(log) && fs.readFileSync(log, 'utf8').includes('listening')); i++) {
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  const fan = new Fan({ ip: '127.0.0.1', port: PORT, serial: SERIAL, type: '455', credential: CRED }, { debug() {} });
+  try {
+    await new Promise((resolve, reject) => {
+      const t = setTimeout(() => reject(new Error('no connect')), 5000);
+      fan.once('online', () => { clearTimeout(t); resolve(); });
+    });
+    await new Promise((r) => setTimeout(r, 500));
+    await fn(fan, { envFile, log });
+  } finally {
+    fan.close();
+    proc.kill();
+  }
+}
+
+test('connects with the hashed credential, reads state and sensors, short client id', async () => {
+  await withFan(async (fan, { log }) => {
+    assert.equal(fan.state.fmod, 'OFF');
+    assert.equal(fan.env.pact, '0003');
+    const conn = fs.readFileSync(log, 'utf8').split('\n').filter(Boolean).map(JSON.parse).find((e) => e.ev === 'auth');
+    assert.equal(conn.ok, true);
+    assert.ok(conn.clientId.length <= 23);
+  });
+});
+
+test('every settings tile maps to a value the fan accepts and confirms', async () => {
+  await withFan(async (fan) => {
+    for (const s of SETTINGS) {
+      for (const v of [true, false]) {
+        const data = s.data(v, fan.state);
+        if (!data) continue; // e.g. Auto off while already not in auto
+        await fan.set(data);
+        assert.equal(s.on(fan.state), v, `${s.name} -> ${v}`);
+      }
+    }
+  });
+});
+
+test('Auto Mode from OFF does not bring the heater back', async () => {
+  await withFan(async (fan) => {
+    await fan.set({ hmod: 'HEAT' });
+    const data = SETTINGS.find((s) => s.key === 'auto').data(true, fan.state);
+    assert.deepEqual(data, { hmod: 'OFF', fmod: 'AUTO' });
+    await fan.set(data);
+    assert.equal(fan.state.hmod, 'OFF');
+  });
+});
+
+test('30 minute timer: fan on (heat stays off), sltm shows in sensor data, cancel clears it', async () => {
+  await withFan(async (fan) => {
+    const t = TIMERS[0];
+    const data = powerOn(fan.state, { fmod: 'FAN', sltm: String(t.minutes).padStart(4, '0') });
+    await fan.set(data);
+    assert.equal(fan.state.fmod, 'FAN');
+    assert.equal(fan.timerMinutes, 30);
+    await fan.set({ sltm: 'OFF' });
+    assert.equal(fan.timerMinutes, 0);
+  });
+});
+
+test('dirty air from the fan reaches the brain inputs', async () => {
+  await withFan(async (fan, { envFile }) => {
+    fs.writeFileSync(envFile, JSON.stringify({ pact: '0008', vact: '0001' }));
+    fan.refresh();
+    await new Promise((r) => setTimeout(r, 500));
+    assert.equal(fan.env.pact, '0008');
+  });
+});
+
+test('a value the fan never confirms is reported, not assumed', async () => {
+  await withFan(async (fan) => {
+    await assert.rejects(fan.set({ fnsp: '0099' }, 1500), /did not confirm/);
+  });
+});

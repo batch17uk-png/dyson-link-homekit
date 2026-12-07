@@ -83,6 +83,9 @@ aedes.on('publish', (packet, client) => {
     if (bad.length || !msg.time || !msg.data) { log({ ev: 'INVALID', bad, msg }); return; }
     const before = { ...state };
     for (const [k, v] of Object.entries(msg.data)) { if (k in VALID && (k in state || k === 'sltm')) state[k] = v; }
+    // Like the real HP02: a message that leaves the fan OFF does not change the heater setting (seen live
+    // 30 Nov / 7 Dec 2026: hmod HEAT and hmod OFF both ignored when sent together with fmod OFF).
+    if (state.fmod === 'OFF') state.hmod = before.hmod;
     if (state.fmod !== 'OFF') state.fnst = 'FAN'; else state.fnst = 'OFF';
     state.hsta = state.fmod !== 'OFF' && state.hmod === 'HEAT' ? 'HEAT' : 'OFF';
     log({ ev: 'applied', state });

@@ -13,7 +13,7 @@ test('dirty air twice wakes an off fan at speed 7, clean air twice puts it back 
   const b = new Brain();
   assert.deepEqual(b.step({ state: off, env: env(6), now: DAY }), []); // one reading is not enough
   const [start] = b.step({ state: off, env: env(6), now: DAY + MIN });
-  assert.deepEqual(start.data, { fmod: 'FAN', fnsp: '0007' });
+  assert.deepEqual(start.data, { hmod: 'OFF', fmod: 'FAN', fnsp: '0007' }); // waking it never brings the heater back
   assert.equal(b.boosting, true);
   const running = { ...off, fmod: 'FAN', fnsp: '0007' };
   assert.deepEqual(b.step({ state: running, env: env(2), now: DAY + 2 * MIN }), []);
@@ -38,7 +38,7 @@ test('at night the boost is quiet (night mode, speed 4) and night mode is put ba
   const b = new Brain();
   b.step({ state: off, env: env(8), now: NIGHT });
   const [start] = b.step({ state: off, env: env(8), now: NIGHT + MIN });
-  assert.deepEqual(start.data, { fmod: 'FAN', fnsp: '0004', nmod: 'ON' });
+  assert.deepEqual(start.data, { hmod: 'OFF', fmod: 'FAN', fnsp: '0004', nmod: 'ON' });
   const running = { ...off, fmod: 'FAN', fnsp: '0004', nmod: 'ON' };
   b.step({ state: running, env: env(0), now: NIGHT + 2 * MIN });
   const [end] = b.step({ state: running, env: env(0), now: NIGHT + 3 * MIN });
@@ -207,14 +207,15 @@ test('Smart Clean in Eco Mode cleans quietly (night mode, speed 4) even in the d
   const ecoOff = { ...off, nmod: 'ON' };
   b.step({ state: ecoOff, env: env(7), now: DAY });
   const [start] = b.step({ state: ecoOff, env: env(7), now: DAY + MIN });
-  assert.deepEqual(start.data, { fmod: 'FAN', fnsp: '0004', nmod: 'ON' });
+  assert.deepEqual(start.data, { hmod: 'OFF', fmod: 'FAN', fnsp: '0004', nmod: 'ON' });
 });
 
 test('Shutdown: everything off, Smart Clean paused, and nothing wakes the fan', () => {
   const b = new Brain();
   const running = { ...off, fmod: 'FAN', fnsp: '0005', hmod: 'HEAT', oson: 'ON', rhtm: 'ON' };
-  const [sd] = b.setShutdown(true, running);
-  assert.deepEqual(sd.data, { fmod: 'OFF', hmod: 'OFF', oson: 'OFF', sltm: 'OFF', rhtm: 'OFF' });
+  const [settings, fanOff] = b.setShutdown(true, running);
+  assert.deepEqual(settings.data, { hmod: 'OFF', oson: 'OFF', sltm: 'OFF', rhtm: 'OFF' });
+  assert.deepEqual(fanOff.data, { fmod: 'OFF' });
   assert.equal(b.mem.boostEnabled, false);
   const dead = { ...off, rhtm: 'OFF' };
   for (let i = 0; i < 5; i++) assert.deepEqual(b.step({ state: dead, env: env(9), now: DAY + i * MIN }), []);
@@ -257,4 +258,121 @@ test('a step without a fresh reading (env null) never counts towards Smart Clean
   assert.equal(b.boosting, false);
   const [start] = b.step({ state: off, env: env(8), now: DAY + 2 * MIN });
   assert.ok(start && start.data, 'the second real reading starts it');
+});
+
+// 7 Dec 2026, live: the fan was switched off by hand at 20:09 mid-clean; Smart Clean handed the boost back and
+// switched it on again 26 s later (air level 7), and again after 20:10. Off by hand has to stick.
+test('switching the fan off yourself sticks: Smart Clean waits until the air has cleared', () => {
+  const b = new Brain();
+  b.step({ state: off, env: env(7), now: DAY });
+  b.step({ state: off, env: env(7), now: DAY + MIN });
+  assert.equal(b.boosting, true);
+  b.step({ state: { ...off, fmod: 'FAN', fnsp: '0007' }, env: env(7), now: DAY + 2 * MIN });
+  const out = b.step({ state: off, env: env(7), now: DAY + 3 * MIN }); // switched off by hand
+  assert.ok(out.every((a) => a.data === null), 'nothing is sent to the fan');
+  assert.equal(b.boosting, false);
+  for (let i = 4; i < 30; i++) assert.deepEqual(b.step({ state: off, env: env(8), now: DAY + i * MIN }), [], `minute ${i}`);
+  // the air clears, then a new spell of dirty air wakes it as before
+  b.step({ state: off, env: env(2), now: DAY + 31 * MIN });
+  b.step({ state: off, env: env(2), now: DAY + 32 * MIN });
+  b.step({ state: off, env: env(7), now: DAY + 40 * MIN });
+  const [again] = b.step({ state: off, env: env(7), now: DAY + 41 * MIN });
+  assert.ok(again && again.data && again.data.fmod === 'FAN', 'a new spell of dirty air wakes the fan');
+});
+
+test('switching off when nothing is cleaning also sticks while the air is dirty', () => {
+  const b = new Brain();
+  const s5 = { ...off, fmod: 'FAN', fnsp: '0005' };
+  b.step({ state: s5, env: env(4), now: DAY });
+  const [note] = b.step({ state: off, env: env(4), now: DAY + MIN });
+  assert.equal(note.data, null);
+  assert.match(note.reason, /until the air has cleared/);
+  for (let i = 2; i < 10; i++) assert.deepEqual(b.step({ state: off, env: env(7), now: DAY + i * MIN }), []);
+});
+
+test('switching off in clean air does not stop Smart Clean waking the fan later', () => {
+  const b = new Brain();
+  const s5 = { ...off, fmod: 'FAN', fnsp: '0005' };
+  b.step({ state: s5, env: env(1), now: DAY });
+  b.step({ state: off, env: env(1), now: DAY + MIN });
+  b.step({ state: off, env: env(8), now: DAY + 60 * MIN });
+  const [start] = b.step({ state: off, env: env(8), now: DAY + 61 * MIN });
+  assert.ok(start && start.data && start.data.fmod === 'FAN');
+});
+
+test('turning the fan down mid-clean is respected for the rest of that spell of dirty air', () => {
+  const b = new Brain();
+  b.step({ state: off, env: env(6), now: DAY });
+  b.step({ state: off, env: env(6), now: DAY + MIN });
+  const touched = { ...off, fmod: 'FAN', fnsp: '0002' };
+  b.step({ state: touched, env: env(6), now: DAY + 2 * MIN });
+  for (let i = 3; i < 10; i++) assert.deepEqual(b.step({ state: touched, env: env(7), now: DAY + i * MIN }), []);
+});
+
+// 7 Dec 2026, live: "30 min limit reached; fan put back" and a new clean in the same second, twice.
+test('after the 30-minute limit Smart Clean does not start again until the air has cleared', () => {
+  const b = new Brain();
+  const s5 = { ...off, fmod: 'FAN', fnsp: '0005' };
+  b.step({ state: s5, env: env(9), now: DAY });
+  b.step({ state: s5, env: env(9), now: DAY + MIN });
+  const running = { ...s5, fnsp: '0007' };
+  const [end] = b.step({ state: running, env: env(9), now: DAY + 32 * MIN });
+  assert.deepEqual(end.data, { fmod: 'FAN', fnsp: '0005' });
+  for (let i = 33; i < 60; i++) assert.deepEqual(b.step({ state: s5, env: env(9), now: DAY + i * MIN }), [], `minute ${i}`);
+  b.step({ state: s5, env: env(1), now: DAY + 61 * MIN });
+  b.step({ state: s5, env: env(1), now: DAY + 62 * MIN });
+  b.step({ state: s5, env: env(8), now: DAY + 70 * MIN });
+  const [again] = b.step({ state: s5, env: env(8), now: DAY + 71 * MIN });
+  assert.deepEqual(again.data, { fmod: 'FAN', fnsp: '0007' });
+});
+
+test('arming Smart Clean again lets it act straight away', () => {
+  const b = new Brain();
+  const s5 = { ...off, fmod: 'FAN', fnsp: '0005' };
+  b.step({ state: s5, env: env(7), now: DAY });
+  b.step({ state: off, env: env(7), now: DAY + MIN }); // off by hand: waiting
+  b.setBoostEnabled(false, off);
+  b.setBoostEnabled(true, off);
+  const [start] = b.step({ state: off, env: env(7), now: DAY + 2 * MIN });
+  assert.ok(start && start.data && start.data.fmod === 'FAN');
+});
+
+// 7 Dec 2026, live: Smart Clean woke the fan with hmod still HEAT and it heated to 30 °C again.
+test('Smart Clean never brings the heater back when it wakes the fan', () => {
+  const b = new Brain();
+  const heatOff = { ...off, hmod: 'HEAT' }; // the fan keeps hmod HEAT while it is switched off
+  b.step({ state: heatOff, env: env(7), now: DAY });
+  const [start] = b.step({ state: heatOff, env: env(7), now: DAY + MIN });
+  assert.equal(start.data.hmod, 'OFF');
+  assert.equal(start.data.fmod, 'FAN');
+  const b2 = new Brain();
+  const heatOn = { ...off, fmod: 'FAN', fnsp: '0003', hmod: 'HEAT' }; // already running and heating: your choice
+  b2.step({ state: heatOn, env: env(7), now: DAY });
+  const [s2] = b2.step({ state: heatOn, env: env(7), now: DAY + MIN });
+  assert.deepEqual(s2.data, { fmod: 'FAN', fnsp: '0007' });
+});
+
+// 7 Dec 2026, live: one message {fmod OFF, hmod OFF, ...} switched the fan off but left hmod HEAT, so the fan
+// never confirmed, the undo re-armed Smart Clean, and it woke the fan, heating. Settings first, then off.
+test('Shutdown of a running fan: settings first (best effort), then the fan off', () => {
+  const b = new Brain();
+  const running = { ...off, fmod: 'FAN', fnsp: '0005', hmod: 'HEAT', oson: 'ON', rhtm: 'ON' };
+  const acts = b.setShutdown(true, running);
+  assert.equal(acts.length, 2);
+  assert.deepEqual(acts[0].data, { hmod: 'OFF', oson: 'OFF', sltm: 'OFF', rhtm: 'OFF' });
+  assert.equal(acts[0].optional, true);
+  assert.deepEqual(acts[1].data, { fmod: 'OFF' });
+  assert.ok(!acts[1].optional);
+});
+
+test('Shutdown of a fan that is already off only asks for the sensors off, and pauses Smart Clean', () => {
+  const b = new Brain();
+  const acts = b.setShutdown(true, { ...off, rhtm: 'ON' });
+  assert.equal(acts.length, 1);
+  assert.deepEqual(acts[0].data, { rhtm: 'OFF' });
+  assert.equal(acts[0].optional, true);
+  assert.equal(b.mem.boostEnabled, false);
+  const b2 = new Brain();
+  const [only] = b2.setShutdown(true, { ...off, rhtm: 'OFF' });
+  assert.equal(only.data, null);
 });

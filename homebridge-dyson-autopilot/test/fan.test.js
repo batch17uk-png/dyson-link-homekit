@@ -121,14 +121,35 @@ test('Shutdown and Eco Mode commands are accepted and confirmed by the fan', asy
     await fan.set(ecoOff.data);
     assert.equal(fan.state.hmax, '2980');
     assert.equal(fan.state.fmod, 'FAN');
-    const [sd] = b.setShutdown(true, fan.state);
-    await fan.set(sd.data);
+    for (const a of b.setShutdown(true, fan.state)) await fan.set(a.data);
     for (const [k, v] of Object.entries({ fmod: 'OFF', hmod: 'OFF', oson: 'OFF', rhtm: 'OFF' })) assert.equal(fan.state[k], v, k);
     assert.equal(fan.timerMinutes, 0);
     const [back] = b.setShutdown(false, fan.state);
     await fan.set(back.data);
     assert.equal(fan.state.rhtm, 'ON');
     assert.equal(fan.state.fmod, 'OFF');
+  });
+});
+
+// 7 Dec 2026, live: one STATE-SET {fmod OFF, hmod OFF, oson OFF, sltm OFF, rhtm OFF} switched the fan off but
+// left hmod HEAT, so Shutdown was "not confirmed", the undo re-armed Smart Clean, and it woke the fan, heating.
+test('Shutdown of a running, heating fan goes through on the real path: fan off, heater off, Smart Clean paused', async () => {
+  const { DysonAutopilotPlatform } = require('../index');
+  await withFan(async (fan) => {
+    await fan.set({ fmod: 'FAN', fnsp: '0007', hmod: 'HEAT', oson: 'ON', rhtm: 'ON' });
+    // the simulated fan behaves like the real one: an "off" message does not change the heater setting
+    await assert.rejects(fan.set({ fmod: 'OFF', hmod: 'OFF' }, 1500), /did not confirm/);
+    assert.equal(fan.state.hmod, 'HEAT');
+    await fan.set({ fmod: 'FAN', fnsp: '0007' });
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'autopilot-sd-'));
+    const quietLog = { info() {}, warn() {}, error() {}, debug() {} };
+    const p = new DysonAutopilotPlatform(quietLog, {}, { on() {}, hap: {}, user: { storagePath: () => dir } });
+    p.fan = fan;
+    p.refreshTiles = () => {};
+    await p.undoable(() => p.brain.setShutdown(true, fan.state));
+    for (const [k, v] of Object.entries({ fmod: 'OFF', hmod: 'OFF', oson: 'OFF', rhtm: 'OFF' })) assert.equal(fan.state[k], v, k);
+    assert.ok(p.brain.mem.shutdown, 'Shutdown stays on');
+    assert.equal(p.brain.mem.boostEnabled, false, 'Smart Clean paused');
   });
 });
 
@@ -145,8 +166,8 @@ test('a Shutdown or Eco tap the fan never confirms leaves the brain as it was (t
   assert.equal(JSON.stringify(p.brain.mem), before);
   await assert.rejects(p.undoable(() => p.brain.setEco(true, p.fan.state)), /not connected/);
   assert.equal(p.brain.mem.eco, null);
-  // and when the fan does confirm, the change sticks
-  p.fan.set = () => Promise.resolve({});
+  // a best-effort step that fails (heater, swing, timer, sensors) does not stop the fan going off
+  p.fan.set = (data) => ('fmod' in data ? Promise.resolve({}) : Promise.reject(new Error('fan did not confirm')));
   await p.undoable(() => p.brain.setShutdown(true, p.fan.state));
   assert.ok(p.brain.mem.shutdown);
 });

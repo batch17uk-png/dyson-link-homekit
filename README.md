@@ -77,7 +77,7 @@ Then on the iPhone: Home app → **+** → **Add Accessory** → scan the QR cod
 | **Live Sensors** | Keeps readings live while the fan is off. Leave it on, or Home shows 0° and 0% | |
 | **30 Min Timer**, **1 Hour Timer** | The fan's own sleep timer, so it works even if the Mac is off | "Turn on 30 Min Timer in the office" |
 | **Clean Now** | A 30-minute deep clean, then the fan goes back exactly as it was. Reads "Purifying" whenever the autopilot cleans | "Turn on Clean Now" |
-| **Smart Clean** | Air level ≥ 5 (Link scale 0–9) twice in a row wakes the fan at speed 7. Between 22:00 and 07:00 it uses night mode at speed 4 instead. It stops at ≤ 3 or after 30 min and restores the previous state, unless you changed the fan meanwhile. It stays out of Auto mode | "Turn off Smart Clean" |
+| **Smart Clean** | Air level ≥ 5 (Link scale 0–9) twice in a row wakes the fan at speed 7. Between 22:00 and 07:00 it uses night mode at speed 4 instead. It stops at ≤ 3 or after 30 min and restores the previous state, unless you changed the fan meanwhile. Once per spell of dirty air: after you switch the fan off or change it, or a clean hits 30 min, it waits until the air has cleared. Waking the fan never brings the heater back. It stays out of Auto mode | "Turn off Smart Clean" |
 | **Heater Guard** | Heating can't run more than 2 h in one go; then the heater (not the fan) turns off | "Turn off Heater Guard" |
 | **Eco Mode** | Quiet night mode (max speed 4), Auto instead of a fixed speed, heater capped at 20 °C; off puts it all back | "Turn on Eco Mode in the office" |
 | **Shutdown** | Fan, heater, swing, timer and sensors off, Smart Clean paused so nothing wakes it; off (or switching the fan on by hand) brings Smart Clean and sensors back. Standby power for Wi-Fi stays; only a smart plug cuts that | "Turn on Shutdown in the office" |
@@ -110,7 +110,8 @@ Their Home gets the fan, heater, humidity and air quality plus the direct contro
 shared through a small local broker on `127.0.0.1:1883` that every Homebridge talks to. It also follows the fan
 to a new IP address by itself. Run it with `node homebridge-dyson-autopilot/lib/relay.js` (on a Mac, as a LaunchAgent).
 
-Note: the fan ignores setting changes (swing, night mode, …) while it is switched off.
+Note: the fan ignores setting changes (swing, night mode, …) while it is switched off. It also keeps the heater
+setting as it was in a message that switches it off, so the autopilot changes settings first and switches the fan off last.
 
 ## Direct control from Terminal
 
@@ -140,7 +141,7 @@ Every command reads the fan's state back. It only prints `OK — fan confirmed �
 ## Tests
 
 ```bash
-cd homebridge-dyson-autopilot && npm install && npm test   # 36 checks; 10 talk MQTT to a simulated fan or the relay
+cd homebridge-dyson-autopilot && npm install && npm test   # 46 checks; 10 talk MQTT to a simulated fan or the relay
 cd tests && npm install && python3 run_tests.py            # end-to-end against the simulated fan
 ```
 

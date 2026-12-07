@@ -1,7 +1,7 @@
 {
   "name": "homebridge-dyson-autopilot",
   "displayName": "Dyson Autopilot",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Local add-on for a Dyson Link fan (HP02): one tile per setting, sleep timers, Clean Air Boost and Heater Guard. No Dyson cloud.",
   "main": "index.js",
   "private": true,

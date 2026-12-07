@@ -6,12 +6,15 @@
 // Smart Clean: when the fan's dust/fumes level (Link scale 0-9) stays high for two readings, run the fan
 //   hard until the air is clean again (or 30 min), then put the fan back exactly as it was, unless someone
 //   changed it in the meantime. In quiet hours it uses night mode (quiet, capped at speed 4). Skipped while
-//   the fan is in Auto mode, because Dyson's own Auto mode already reacts to dirty air.
+//   the fan is in Auto mode, because Dyson's own Auto mode already reacts to dirty air. Once per spell of dirty
+//   air: after someone switches the fan off or changes it mid-clean, or a clean hits its time limit, Smart Clean
+//   waits until the air has cleared before it acts again. Waking the fan never brings the heater back.
 // Heater Guard: heating can't run longer than N hours in one go; then the heater (not the fan) turns off.
 // Eco Mode: night mode (quiet, max speed 4), a manual fan goes to Auto, and the heater target is capped
 //   (20 °C by default) for as long as Eco is on. Switching Eco off puts back what it changed.
 // Shutdown: fan, heater, swing, sleep timer and continuous monitoring all off, and Smart Clean paused, so
-//   nothing wakes the fan. Switching it off restores Smart Clean and monitoring; switching the fan on by
+//   nothing wakes the fan. The settings go first and the fan goes off last: an HP02 keeps hmod as it was when
+//   the same message switches it off (seen live 7 Dec 2026). Switching it off restores Smart Clean and monitoring; switching the fan on by
 //   hand releases it. (The fan still draws standby power for Wi-Fi; only a smart plug cuts it to zero.)
 
 const DEFAULTS = {
@@ -27,7 +30,7 @@ const DEFAULTS = {
 
 function freshMemory() {
   return { boostEnabled: true, guardEnabled: true, boost: null, heatSince: null, highCount: 0, lowCount: 0,
-    eco: null, shutdown: null };
+    eco: null, shutdown: null, lastFmod: null, waitForClear: false, expectOff: false };
 }
 
 function level(v) {
@@ -111,8 +114,15 @@ class Brain {
       this.mem.highCount = 0;
       this.mem.shutdown = { restore: { boostEnabled: this.mem.boostEnabled, rhtm: state && state.rhtm } };
       this.mem.boostEnabled = false;
-      return [{ data: { fmod: 'OFF', hmod: 'OFF', oson: 'OFF', sltm: 'OFF', rhtm: 'OFF' },
-        reason: 'Shutdown: fan, heater, swing, timer and sensors off; Smart Clean paused' }];
+      if (state && state.fmod && state.fmod !== 'OFF') {
+        return [
+          { data: { hmod: 'OFF', oson: 'OFF', sltm: 'OFF', rhtm: 'OFF' }, optional: true, reason: 'Shutdown: heater, swing, timer and sensors off' },
+          { data: { fmod: 'OFF' }, reason: 'Shutdown: fan off; Smart Clean paused' },
+        ];
+      }
+      // Already off: the fan ignores most settings while it is off, so only the sensors are asked.
+      if (state && state.rhtm === 'OFF') return [{ data: null, reason: 'Shutdown: fan already off; Smart Clean paused' }];
+      return [{ data: { rhtm: 'OFF' }, optional: true, reason: 'Shutdown: fan already off, sensors off; Smart Clean paused' }];
     }
     const sd = this.mem.shutdown;
     this.mem.shutdown = null;
@@ -126,6 +136,7 @@ class Brain {
   // Called when the Smart Clean tile is switched. Turning it off mid-boost puts the fan back.
   setBoostEnabled(on, state) {
     this.mem.boostEnabled = Boolean(on);
+    if (on) this.mem.waitForClear = false; // armed again by hand: act on the air as it is now
     if (!on && this.mem.boost) return this._endBoost(state, 'Smart Clean switched off');
     return [];
   }
@@ -158,6 +169,8 @@ class Brain {
   step({ state, env, now }) {
     const actions = [];
     if (!state || !state.fmod) return actions; // nothing trustworthy to act on
+    const was = this.mem.lastFmod;
+    this.mem.lastFmod = state.fmod;
     if (this.mem.shutdown) {
       if (state.fmod === 'OFF') return actions; // stay asleep: no heater clock, no cleaning
       const [rel] = this.setShutdown(false, state); // someone switched the fan on: their choice wins
@@ -167,6 +180,16 @@ class Brain {
       const cap = heatTarget(this.opts.ecoMaxHeatC);
       if (Number.parseInt(state.hmax, 10) > Number.parseInt(cap, 10)) {
         actions.push({ data: { hmax: cap }, reason: `Eco Mode: heater target capped at ${this.opts.ecoMaxHeatC} °C` });
+      }
+    }
+    if (was && was !== 'OFF' && state.fmod === 'OFF') {
+      // Switched off (by a person, a sleep timer or the end of a clean): Smart Clean leaves it off until the
+      // air has cleared, so it never undoes an "off" a moment later.
+      const mine = this.mem.expectOff;
+      this.mem.expectOff = false;
+      if (!this.mem.waitForClear) {
+        this.mem.waitForClear = true;
+        if (!mine && !this.mem.boost) actions.push({ data: null, reason: 'Fan switched off: Smart Clean will not switch it back on until the air has cleared' });
       }
     }
     actions.push(...this._heaterGuard(state, now));
@@ -193,19 +216,21 @@ class Brain {
     const air = airLevel(env);
     const b0 = this.mem.boost;
     if (air === null) { // sensors idle: no air decision, but a running boost still obeys hand-over and time limit
-      if (b0 && !matches(state, b0.applied)) { this.mem.boost = null; return [{ data: null, reason: 'Smart Clean: fan changed by hand, boost handed back' }]; }
+      if (b0 && !matches(state, b0.applied)) { this.mem.boost = null; this.mem.waitForClear = true; return [{ data: null, reason: 'Smart Clean: fan changed by hand, boost handed back' }]; }
       if (b0 && now - b0.since >= this.opts.boostMaxMinutes * 60e3) return this._endBoost(state, `Smart Clean: ${this.opts.boostMaxMinutes} min limit reached`);
       return [];
     }
     if (air >= this.opts.boostThreshold) { this.mem.highCount += 1; this.mem.lowCount = 0; }
     else if (air <= this.opts.boostClearLevel) { this.mem.lowCount += 1; this.mem.highCount = 0; }
     else { this.mem.highCount = 0; this.mem.lowCount = 0; }
+    if (this.mem.waitForClear && this.mem.lowCount >= 2) this.mem.waitForClear = false;
 
     const b = this.mem.boost;
     if (b) {
-      if (!matches(state, b.applied)) { // someone took over: leave their choice alone
+      if (!matches(state, b.applied)) { // someone took over: leave their choice alone for this spell of dirty air
         this.mem.boost = null;
-        return [{ data: null, reason: 'Smart Clean: fan changed by hand, boost handed back' }];
+        this.mem.waitForClear = true;
+        return [{ data: null, reason: 'Smart Clean: fan changed by hand, boost handed back; waiting for the air to clear' }];
       }
       if (!b.manual && this.mem.lowCount >= 2) return this._endBoost(state, `Smart Clean: air clean again (level ${air})`);
       if (now - b.since >= this.opts.boostMaxMinutes * 60e3) {
@@ -215,7 +240,7 @@ class Brain {
       return [];
     }
 
-    if (!this.mem.boostEnabled || this.mem.highCount < 2) return [];
+    if (!this.mem.boostEnabled || this.mem.waitForClear || this.mem.highCount < 2) return [];
     if (state.fmod === 'AUTO') return []; // Dyson's Auto mode already speeds up for dirty air
     const quiet = this._quiet(now);
     const speed = quiet ? 4 : this.opts.boostSpeed;
@@ -226,7 +251,8 @@ class Brain {
     const restore = {};
     for (const k of Object.keys(applied)) restore[k] = state[k];
     this.mem.boost = { since: now, applied, restore, level: air };
-    return [{ data: applied, reason: `Smart Clean: air level ${air}, cleaning${quiet ? ' quietly (night mode)' : ` at speed ${speed}`}` }];
+    const data = state.fmod === 'OFF' ? { hmod: 'OFF', ...applied } : applied; // waking it never brings the heater back
+    return [{ data, reason: `Smart Clean: air level ${air}, cleaning${quiet ? ' quietly (night mode)' : ` at speed ${speed}`}` }];
   }
 
   _endBoost(state, reason) {
@@ -234,11 +260,13 @@ class Brain {
     this.mem.boost = null;
     this.mem.highCount = 0;
     if (!b) return [];
+    this.mem.waitForClear = true; // one clean per spell of dirty air; clears once the air reads clean twice
     const restore = { ...b.restore };
     // fnsp means nothing while the fan is off or in auto; don't send a stale value with those modes
     if (restore.fmod !== 'FAN') delete restore.fnsp;
     for (const k of Object.keys(restore)) if (restore[k] === undefined) delete restore[k];
     if (!state || !matches(state, b.applied) || !Object.keys(restore).length) return [{ data: null, reason }];
+    if (restore.fmod === 'OFF') this.mem.expectOff = true;
     return [{ data: restore, reason: `${reason}; fan put back as it was` }];
   }
 }

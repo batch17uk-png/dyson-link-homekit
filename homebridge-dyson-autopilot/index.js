@@ -248,8 +248,12 @@ class DysonAutopilotPlatform {
 
   async runStrict(actions) {
     for (const a of actions) {
-      if (a.data) await this.send(a.data, a.reason); // throws -> the tile shows "No Response" style error
-      else this.log.info(a.reason);
+      if (!a.data) { this.log.info(a.reason); continue; }
+      if (a.optional) { // best effort: log it, carry on
+        try { await this.send(a.data, a.reason); } catch (e) { this.log.warn(`${a.reason} - not confirmed: ${e.message}`); }
+        continue;
+      }
+      await this.send(a.data, a.reason); // throws -> the tile shows "No Response" style error
     }
     this.save();
     this.refreshTiles();

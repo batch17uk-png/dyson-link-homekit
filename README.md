@@ -92,6 +92,26 @@ platform in `~/.homebridge/config.json`, key `brain`:
 
 `docs/tile-guide.html` is a phone-friendly picture guide to the tiles.
 
+## Sharing with someone else without a home hub
+
+Apple only lets you invite people to your Home if you have a home hub (Apple TV or HomePod). Without one, give
+them their **own** Home:
+
+```bash
+python3 dyson.py homebridge --add-home Molly      # prints her pairing code
+homebridge -U ~/.homebridge-molly                 # keep it running (on a Mac: a LaunchAgent)
+```
+
+Their Home gets the fan, heater, humidity and air quality plus the direct controls and timers. The brain tiles
+(Smart Clean, Clean Now, Heater Guard, Eco Mode, Shutdown) stay in the main Home, so two brains never fight.
+
+**The relay.** A Dyson Link fan accepts at most **3** connections at once and refuses the 4th with
+"Server unavailable". Each Home uses two, so `--add-home` turns on `lib/relay.js`: one connection to the fan,
+shared through a small local broker on `127.0.0.1:1883` that every Homebridge talks to. It also follows the fan
+to a new IP address by itself. Run it with `node homebridge-dyson-autopilot/lib/relay.js` (on a Mac, as a LaunchAgent).
+
+Note: the fan ignores setting changes (swing, night mode, …) while it is switched off.
+
 ## Direct control from Terminal
 
 ```bash
@@ -120,7 +140,7 @@ Every command reads the fan's state back. It only prints `OK — fan confirmed �
 ## Tests
 
 ```bash
-cd homebridge-dyson-autopilot && npm install && npm test   # 32 checks; 7 talk MQTT to a simulated fan
+cd homebridge-dyson-autopilot && npm install && npm test   # 36 checks; 10 talk MQTT to a simulated fan or the relay
 cd tests && npm install && python3 run_tests.py            # end-to-end against the simulated fan
 ```
 

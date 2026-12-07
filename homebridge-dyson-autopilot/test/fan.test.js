@@ -131,3 +131,22 @@ test('Shutdown and Eco Mode commands are accepted and confirmed by the fan', asy
     assert.equal(fan.state.fmod, 'OFF');
   });
 });
+
+test('a Shutdown or Eco tap the fan never confirms leaves the brain as it was (the real undoable path)', async () => {
+  const { DysonAutopilotPlatform } = require('../index');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'autopilot-undo-'));
+  const api = { on() {}, hap: {}, user: { storagePath: () => dir } };
+  const log = { info() {}, warn() {}, error() {}, debug() {} };
+  const p = new DysonAutopilotPlatform(log, {}, api);
+  p.fan = { state: { fmod: 'FAN', hmod: 'HEAT', hmax: '2990', nmod: 'OFF', rhtm: 'ON' }, env: {}, timerMinutes: 0,
+    set: () => Promise.reject(new Error('fan not connected')) };
+  const before = JSON.stringify(p.brain.mem);
+  await assert.rejects(p.undoable(() => p.brain.setShutdown(true, p.fan.state)), /not connected/);
+  assert.equal(JSON.stringify(p.brain.mem), before);
+  await assert.rejects(p.undoable(() => p.brain.setEco(true, p.fan.state)), /not connected/);
+  assert.equal(p.brain.mem.eco, null);
+  // and when the fan does confirm, the change sticks
+  p.fan.set = () => Promise.resolve({});
+  await p.undoable(() => p.brain.setShutdown(true, p.fan.state));
+  assert.ok(p.brain.mem.shutdown);
+});

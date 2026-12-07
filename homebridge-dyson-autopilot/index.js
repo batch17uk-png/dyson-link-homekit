@@ -111,10 +111,10 @@ class DysonAutopilotPlatform {
     });
     // Eco Mode and Shutdown: if the fan doesn't confirm, the tile shows an error instead of pretending.
     this.switchTile(wanted, 'eco', 'Eco Mode', () => Boolean(this.brain.mem.eco), async (v) => {
-      await this.runStrict(this.brain.setEco(v, this.fan.state));
+      await this.undoable(() => this.brain.setEco(v, this.fan.state));
     });
     this.switchTile(wanted, 'shutdown', 'Shutdown', () => Boolean(this.brain.mem.shutdown), async (v) => {
-      await this.runStrict(this.brain.setShutdown(v, this.fan.state));
+      await this.undoable(() => this.brain.setShutdown(v, this.fan.state));
     });
     // "Clean Now" is an air purifier tile (purifier icon, reads "Purifying" while any clean runs, so you can
     // see the brain at work). Tap it for a 30-minute deep clean; tap again to stop early.
@@ -216,6 +216,20 @@ class DysonAutopilotPlatform {
     if (actions.length) { this.save(); this.refreshTiles(); }
   }
 
+  // A tap the fan never confirms (offline, timed out) leaves the brain exactly as it was, so the tile
+  // can't claim Eco or Shutdown is on when the fan never got the message (seen 7 Dec, fan offline).
+  async undoable(makeActions) {
+    const before = JSON.stringify(this.brain.mem);
+    try {
+      await this.runStrict(makeActions());
+    } catch (e) {
+      this.brain.mem = JSON.parse(before);
+      this.save();
+      setTimeout(() => this.refreshTiles(), 300);
+      throw e;
+    }
+  }
+
   async runStrict(actions) {
     for (const a of actions) {
       if (a.data) await this.send(a.data, a.reason); // throws -> the tile shows "No Response" style error
@@ -243,6 +257,7 @@ module.exports = (api) => {
   api.registerPlatform(PLATFORM, DysonAutopilotPlatform);
 };
 module.exports.SETTINGS = SETTINGS;
+module.exports.DysonAutopilotPlatform = DysonAutopilotPlatform;
 module.exports.TIMERS = TIMERS;
 module.exports.powerOn = powerOn;
 module.exports.TILE_NAMES = [...SETTINGS, ...TIMERS].map((t) => t.name).concat(['Clean Now', 'Smart Clean', 'Heater Guard', 'Eco Mode', 'Shutdown']);

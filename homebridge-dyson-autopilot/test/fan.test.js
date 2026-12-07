@@ -150,3 +150,47 @@ test('a Shutdown or Eco tap the fan never confirms leaves the brain as it was (t
   await p.undoable(() => p.brain.setShutdown(true, p.fan.state));
   assert.ok(p.brain.mem.shutdown);
 });
+
+// A stand-in for Homebridge's API, enough to run start() and see which tiles get registered.
+function fakeApi(dir) {
+  const registered = [];
+  const svc = () => {
+    const chain = { onGet: () => chain, onSet: () => chain };
+    const s = { setCharacteristic: () => s, getCharacteristic: () => chain, updateCharacteristic: () => s };
+    return s;
+  };
+  class PlatformAccessory {
+    constructor(name, uuid) { this.displayName = name; this.UUID = uuid; this.context = {}; this.svcs = {}; }
+    getService(t) { return t === 'Info' ? svc() : this.svcs[t]; }
+    addService(t) { this.svcs[t] = svc(); return this.svcs[t]; }
+  }
+  const api = {
+    on() {}, user: { storagePath: () => dir }, platformAccessory: PlatformAccessory,
+    registerPlatformAccessories: (_p, _n, accs) => registered.push(...accs.map((a) => a.displayName)),
+    unregisterPlatformAccessories() {},
+    hap: { uuid: { generate: (s) => s }, Service: { AccessoryInformation: 'Info', Switch: 'Switch', AirPurifier: 'AirPurifier' },
+      Characteristic: {}, HAPStatus: {}, HapStatusError: Error },
+  };
+  return { api, registered };
+}
+
+test('controls-only copy (for Molly) gets the 7 direct controls and none of the brain tiles', () => {
+  const { DysonAutopilotPlatform } = require('../index');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'autopilot-co-'));
+  const fanCfg = path.join(dir, 'fan.json');
+  fs.writeFileSync(fanCfg, JSON.stringify({ serial: SERIAL, type: '455', ip: '127.0.0.1', credential: CRED }));
+  const log = { info() {}, warn() {}, error() {}, debug() {} };
+  const names = {};
+  for (const controlsOnly of [false, true]) {
+    const { api, registered } = fakeApi(dir);
+    const p = new DysonAutopilotPlatform(log, { name: 'Dyson Controls (Molly)', fanConfig: fanCfg, port: 1, controlsOnly }, api);
+    p.start();
+    p.fan.close();
+    if (p.tick) clearInterval(p.tick);
+    names[controlsOnly] = registered;
+    if (controlsOnly) assert.match(p.memFile, /dyson-autopilot-dyson-controls-molly\.json$/);
+  }
+  assert.equal(names.false.length, 12);
+  assert.deepEqual(names.true, ['Swing', 'Night Mode', 'Jet Focus', 'Auto Mode', 'Live Sensors', '30 Min Timer', '1 Hour Timer']);
+  for (const brainTile of ['Smart Clean', 'Heater Guard', 'Eco Mode', 'Shutdown', 'Clean Now']) assert.ok(!names.true.includes(brainTile));
+});

@@ -37,7 +37,13 @@ class DysonAutopilotPlatform {
     this.hap = api.hap;
     this.cached = new Map();
     this.services = {};
-    this.memFile = path.join(api.user.storagePath(), 'dyson-autopilot.json');
+    // controlsOnly: a second copy for someone else's own Home (e.g. on a child bridge). It exposes only the
+    // direct fan controls and timers; the brain (Smart Clean, Clean Now, Heater Guard, Eco, Shutdown) stays
+    // in the main copy, because two brains driving one fan would fight.
+    this.controlsOnly = Boolean(this.config.controlsOnly);
+    this.slug = String(this.config.name || 'controls').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+    this.memFile = path.join(api.user.storagePath(),
+      this.controlsOnly ? `dyson-autopilot-${this.slug}.json` : 'dyson-autopilot.json');
     let saved = {};
     try { saved = JSON.parse(fs.readFileSync(this.memFile, 'utf8')); } catch (e) { /* first run */ }
     this.activeTimer = saved.activeTimer || null;
@@ -67,8 +73,9 @@ class DysonAutopilotPlatform {
       return;
     }
     this.serial = fanCfg.serial;
-    this.fan = new Fan({ ...fanCfg, port: this.config.port || 1883 }, this.log);
-    this.fan.on('online', () => this.log.info(`Connected to the fan at ${fanCfg.ip}.`));
+    // host: the relay on this Mac (127.0.0.1) when several Homes share the fan, otherwise the fan itself.
+    this.fan = new Fan({ ...fanCfg, ip: this.config.host || fanCfg.ip, port: this.config.port || 1883 }, this.log);
+    this.fan.on('online', () => this.log.info(`Connected to the fan at ${this.config.host ? `${this.config.host} (relay)` : fanCfg.ip}.`));
     this.fan.on('offline', () => this.log.warn('Lost the fan; retrying every 10 s.'));
     // The fan broadcasts every state change and every sensor reading to all connected clients, and the
     // Dyson plugin already asks for sensor data every minute. So the Autopilot mostly just listens: it
@@ -99,6 +106,26 @@ class DysonAutopilotPlatform {
         this.refreshTiles();
       });
     }
+    if (!this.controlsOnly) this.brainTiles(wanted);
+
+    const stale = [...this.cached.values()].filter((a) => !wanted.has(a.UUID));
+    if (stale.length) this.api.unregisterPlatformAccessories(PLUGIN, PLATFORM, stale);
+
+    if (this.controlsOnly) {
+      this.log.info(`Dyson Autopilot ${version} (controls only): ${wanted.size} tiles. The brain runs in the main copy.`);
+      return;
+    }
+    const every = (this.config.checkSeconds || 30) * 1000;
+    this.tick = setInterval(() => {
+      if (this.fan.connected && Date.now() - this.lastEnvAt > (this.config.envStaleSeconds || 75) * 1000) this.fan.refresh(); // nobody else asked
+      this.think(); // time-based rules (heater clock, clean time limits) still run between readings
+    }, every);
+    setTimeout(() => this.think(), 5000);
+    this.log.info(`Dyson Autopilot ${version}: ${wanted.size} tiles. Smart Clean ${this.brain.mem.boostEnabled ? 'armed' : 'off'}${this.brain.mem.eco ? ', Eco Mode on' : ''}${this.brain.mem.shutdown ? ', SHUT DOWN' : ''}, Heater Guard ${this.brain.mem.guardEnabled ? `on (${this.brain.opts.heaterGuardHours} h)` : 'off'}.`);
+  }
+
+  // The five tiles that need the brain: only in the main copy.
+  brainTiles(wanted) {
     this.switchTile(wanted, 'boost', 'Smart Clean', () => this.brain.mem.boostEnabled, async (v) => {
       await this.run(this.brain.setBoostEnabled(v, this.fan.state));
       this.log.info(`Smart Clean ${v ? 'armed' : 'switched off'}.`);
@@ -139,21 +166,10 @@ class DysonAutopilotPlatform {
     clean.getCharacteristic(C.CurrentAirPurifierState).onGet(() => (this.brain.boosting ? 2 : 0));
     clean.getCharacteristic(C.TargetAirPurifierState).onGet(() => 0).onSet(() => {}); // always "manual"
     this.purifier = clean;
-
-    const stale = [...this.cached.values()].filter((a) => !wanted.has(a.UUID));
-    if (stale.length) this.api.unregisterPlatformAccessories(PLUGIN, PLATFORM, stale);
-
-    const every = (this.config.checkSeconds || 30) * 1000;
-    this.tick = setInterval(() => {
-      if (this.fan.connected && Date.now() - this.lastEnvAt > (this.config.envStaleSeconds || 75) * 1000) this.fan.refresh(); // nobody else asked
-      this.think(); // time-based rules (heater clock, clean time limits) still run between readings
-    }, every);
-    setTimeout(() => this.think(), 5000);
-    this.log.info(`Dyson Autopilot ${version}: ${wanted.size} tiles. Smart Clean ${this.brain.mem.boostEnabled ? 'armed' : 'off'}${this.brain.mem.eco ? ', Eco Mode on' : ''}${this.brain.mem.shutdown ? ', SHUT DOWN' : ''}, Heater Guard ${this.brain.mem.guardEnabled ? `on (${this.brain.opts.heaterGuardHours} h)` : 'off'}.`);
   }
 
   tile(wanted, key, name, ServiceType) {
-    const uuid = this.hap.uuid.generate(`${this.serial}-autopilot2-${key}`);
+    const uuid = this.hap.uuid.generate(`${this.serial}-autopilot2-${key}${this.controlsOnly ? `-${this.slug}` : ''}`);
     wanted.add(uuid);
     let acc = this.cached.get(uuid);
     if (!acc) {
@@ -240,7 +256,7 @@ class DysonAutopilotPlatform {
   }
 
   async think() {
-    if (!this.fan || !this.fan.connected || this.thinking) return;
+    if (this.controlsOnly || !this.fan || !this.fan.connected || this.thinking) return;
     this.thinking = true;
     try {
       // Each sensor reading counts once: Smart Clean needs two separate readings, not one read twice.

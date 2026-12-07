@@ -20,6 +20,7 @@ Username = serial, password = base64(sha512(sticker Wi-Fi password)). Commands g
 import argparse
 import base64
 import getpass
+import glob
 import hashlib
 import ipaddress
 import json
@@ -38,7 +39,8 @@ from concurrent.futures import ThreadPoolExecutor
 CONFIG_DIR = os.path.expanduser(os.environ.get("DYSON_FAN_HOME", "~/.dyson-fan"))
 CONFIG_PATH = os.path.join(CONFIG_DIR, "config.json")
 MQTT_PORT = 1883
-AP_DEFAULT_HOST = os.environ.get("DYSON_AP_HOST", "192.168.1.1")  # fan's address on its setup hotspot (as observed by others)
+AP_DEFAULT_HOST = os.environ.get("DYSON_AP_HOST", "192.168.1.1")
+RELAY_HOST = "127.0.0.1"  # homebridge-dyson-autopilot/lib/relay.js listens here when cfg["relay"] is on  # fan's address on its setup hotspot (as observed by others)
 TYPE_MAP = {"455A": "455"}        # newer HP02s advertise 455A in the SSID but use 455 for MQTT
 
 
@@ -815,6 +817,12 @@ def cmd_homebridge(args):
     autopilot = {"platform": "DysonAutopilot", "name": "Dyson Autopilot",
                  "fanConfig": os.path.join(CONFIG_DIR, "config.json")}
     ours = ("DysonPureCoolPlatform", "DysonAutopilot")
+    if cfg.get("relay"):
+        # Several Homes share the fan through the relay on this Mac (the fan takes only 3 connections).
+        device["ipAddress"] = RELAY_HOST
+        autopilot["host"] = RELAY_HOST
+    if getattr(args, "add_home", None):
+        return add_home(args.add_home, platform, autopilot)
     if not args.write:
         print(json.dumps([platform, autopilot], indent=2))
         return
@@ -822,18 +830,103 @@ def cmd_homebridge(args):
     with open(path) as f:
         hb = json.load(f)
     hb.setdefault("platforms", [])
-    keep = {p.get("platform"): p for p in hb["platforms"] if p.get("platform") == "DysonAutopilot"}
-    if "DysonAutopilot" in keep:  # keep any brain settings you tuned, refresh the rest
-        autopilot = {**keep["DysonAutopilot"], "fanConfig": autopilot["fanConfig"]}
-    hb["platforms"] = [p for p in hb["platforms"] if p.get("platform") not in ours]
-    hb["platforms"] += [platform, autopilot]
+    if any(p.get("platform") == "DysonAutopilot" and p.get("controlsOnly") for p in hb["platforms"]):
+        # A second Homebridge made by --add-home: keep everything, refresh only the fan's address and login.
+        for p in hb["platforms"]:
+            for d in p.get("devices", []) if p.get("platform") == "DysonPureCoolPlatform" else []:
+                d["ipAddress"], d["credentials"] = device["ipAddress"], device["credentials"]
+            if p.get("platform") == "DysonAutopilot":
+                p["fanConfig"] = autopilot["fanConfig"]
+                if autopilot.get("host"):
+                    p["host"] = autopilot["host"]
+                else:
+                    p.pop("host", None)
+    else:
+        keep = {p.get("platform"): p for p in hb["platforms"] if p.get("platform") == "DysonAutopilot"}
+        if "DysonAutopilot" in keep:  # keep any brain settings you tuned, refresh the rest
+            host = autopilot.get("host")
+            autopilot = {**keep["DysonAutopilot"], "fanConfig": autopilot["fanConfig"]}
+            autopilot.pop("host", None)
+            if host:
+                autopilot["host"] = host
+        hb["platforms"] = [p for p in hb["platforms"] if p.get("platform") not in ours]
+        hb["platforms"] += [platform, autopilot]
+    write_json_with_backup(path, hb)
+    print(f"Updated the Dyson platforms in {path}.")
+
+
+def write_json_with_backup(path, data):
     backup = path + time.strftime(".bak-%Y%m%d-%H%M%S")
-    with open(backup, "w") as f, open(path) as orig:
-        f.write(orig.read())
+    if os.path.exists(path):
+        with open(backup, "w") as f, open(path) as orig:
+            f.write(orig.read())
     with open(path + ".tmp", "w") as f:
-        json.dump(hb, f, indent=4)
+        json.dump(data, f, indent=4)
     os.replace(path + ".tmp", path)
-    print(f"Wrote the Dyson + Dyson Autopilot platforms into {path} (backup: {backup}).")
+
+
+def second_homes():
+    """Config files of the extra Homebridges made by --add-home (~/.homebridge-<name>/config.json)."""
+    base = os.path.expanduser(os.environ.get("DYSON_HB_BASE", "~"))
+    return sorted(glob.glob(os.path.join(base, ".homebridge-*", "config.json")))
+
+
+def add_home(name, platform, autopilot):
+    """A second, separate Homebridge for someone else's own Apple Home (no home hub needed): the fan,
+    heater and sensors plus the direct controls and timers. The brain stays in the main Homebridge only.
+    Homebridge won't run the same plugin twice in one instance, hence its own folder, bridge and code."""
+    cfg = load_config()
+    if not cfg.get("relay"):
+        cfg["relay"] = True
+        save_config(cfg)
+        print("Relay turned on: the fan takes only 3 connections, so every Home now shares one through this Mac.")
+        platform["devices"][0]["ipAddress"] = RELAY_HOST
+        autopilot["host"] = RELAY_HOST
+    slug = re.sub(r"[^a-z0-9]+", "-", name.strip().lower()).strip("-") or "guest"
+    base = os.path.expanduser(os.environ.get("DYSON_HB_BASE", "~"))
+    home = os.path.join(base, f".homebridge-{slug}")
+    path = os.path.join(home, "config.json")
+    if os.path.exists(path):
+        print(f"{name} already has a Homebridge at {home}; refreshing the fan's address in it.")
+        return cmd_homebridge(argparse.Namespace(write=path, add_home=None))
+    taken = set()
+    for cfg_path in [os.path.join(base, ".homebridge", "config.json")] + second_homes():
+        try:
+            with open(cfg_path) as f:
+                c = json.load(f)
+            taken.add(int(c.get("bridge", {}).get("port", 51826)))
+            for p in c.get("platforms", []):
+                if p.get("platform") == "config":
+                    taken.add(int(p.get("port", 8581)))
+                if p.get("platform") == "DysonPureCoolPlatform":
+                    taken.add(int(p.get("credentialsGeneratorPort", 48000)))
+        except (OSError, ValueError):
+            pass
+    def free(n):
+        while n in taken:
+            n += 1
+        taken.add(n)
+        return n
+    while True:
+        digits = "".join(str(random.randint(0, 9)) for _ in range(8))
+        if len(set(digits)) > 2 and digits not in ("12345678", "87654321"):
+            break
+    pin = f"{digits[:3]}-{digits[3:5]}-{digits[5:]}"
+    config = {
+        "bridge": {"name": f"Dyson ({name})", "username": "0E:" + ":".join("%02X" % random.randint(0, 255) for _ in range(5)),
+                   "port": free(51830), "pin": pin},
+        "accessories": [],
+        "platforms": [
+            {**platform, "name": f"Dyson ({name})", "credentialsGeneratorPort": free(48001)},
+            {**autopilot, "name": f"Dyson Controls ({name})", "controlsOnly": True},
+        ],
+    }
+    os.makedirs(home, exist_ok=True)
+    write_json_with_backup(path, config)
+    os.chmod(path, 0o600)
+    print(f"Made {home} with bridge \"Dyson ({name})\". Pairing code: {pin}")
+    print(f"Run it with: homebridge -U {home}   (on the Mac mini a LaunchAgent keeps it running; see README)")
+    return home
 
 
 def notify(title, text):
@@ -849,10 +942,14 @@ def heal_homebridge():
     """After the fan's IP changes: point Homebridge at the new IP and restart it, without sudo.
     hb-service runs the homebridge child as this user and restarts it when it exits."""
     path = os.path.expanduser(os.environ.get("DYSON_HOMEBRIDGE_CONFIG", "~/.homebridge/config.json"))
+    if load_config().get("relay"):
+        return "The relay follows the new address by itself (Homebridge talks to the relay, not the fan)."
     if not os.path.exists(path):
         return "No Homebridge config here, so nothing to update."
     try:
         cmd_homebridge(argparse.Namespace(write=path))
+        for extra in second_homes():  # Molly's Homebridge etc.
+            cmd_homebridge(argparse.Namespace(write=extra))
         pids = subprocess.run(["pgrep", "-x", "-u", str(os.getuid()), "homebridge"],
                               capture_output=True, text=True).stdout.split()
         for pid in pids:
@@ -951,6 +1048,8 @@ def main(argv=None):
 
     s = sub.add_parser("homebridge", help="print (or --write into config.json) the Homebridge platform")
     s.add_argument("--write", metavar="CONFIG_JSON")
+    s.add_argument("--add-home", metavar="NAME",
+                   help="make a second Homebridge for NAME's own Apple Home (fan, heater, sensors + direct controls)")
     s.set_defaults(func=cmd_homebridge)
 
     args = p.parse_args(argv)

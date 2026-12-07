@@ -211,6 +211,26 @@ try:
           auto["fanConfig"].endswith("config.json") and not any(dev.get(k) for k in
           ("isOscillationEnabled", "isJetFocusEnabled", "isNightModeEnabled", "isAutoModeEnabled", "isContinuousMonitoringEnabled")))
     check("credentials blob decodes to serial/455/hash", blob == {"Name": "Dyson", "Serial": SERIAL, "ProductType": "455", "Version": "local", "password": HASH})
+    # --add-home: a separate Homebridge for someone else's own Apple Home (no hub needed)
+    ENV["DYSON_HB_BASE"] = hbdir
+    os.makedirs(os.path.join(hbdir, ".homebridge"), exist_ok=True)
+    shutil.copy(hbcfg, os.path.join(hbdir, ".homebridge", "config.json"))
+    rc, out = run("homebridge", "--add-home", "Molly")
+    mcfg_path = os.path.join(hbdir, ".homebridge-molly", "config.json")
+    mcfg = json.load(open(mcfg_path)) if os.path.exists(mcfg_path) else {}
+    rc2, out2 = run("homebridge", "--add-home", "Molly")                  # second time: refresh, no new pin
+    rc3, out3 = run("homebridge", "--write", mcfg_path)                   # a MOVED repair on her config
+    m2 = json.load(open(mcfg_path)) if os.path.exists(mcfg_path) else {}
+    plats = [p["platform"] for p in m2.get("platforms", [])]
+    check("--add-home makes Molly's own Homebridge (one bridge, own port + pin, controls-only) and turns the relay on",
+          rc == 0 and "Pairing code" in out and plats == ["DysonPureCoolPlatform", "DysonAutopilot"]
+          and m2["bridge"]["port"] not in (51826,) and m2["bridge"]["pin"] == mcfg["bridge"]["pin"]
+          and m2["platforms"][1].get("controlsOnly") is True
+          and m2["platforms"][0].get("credentialsGeneratorPort") != 48000
+          and "already has a Homebridge" in out2
+          and "Relay turned on" in out and m2["platforms"][0]["devices"][0]["ipAddress"] == "127.0.0.1"
+          and m2["platforms"][1].get("host") == "127.0.0.1", out + out2 + out3)
+    del ENV["DYSON_HB_BASE"]
     shutil.copy(hbcfg, os.path.join(HERE, "hb_config_generated.json"))
 finally:
     fan.terminate(); fan.wait()
